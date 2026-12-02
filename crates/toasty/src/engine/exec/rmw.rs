@@ -52,9 +52,21 @@ impl Exec<'_> {
             }
         };
 
-        self.connection
+        if let Err(e) = self
+            .connection
             .exec(&self.engine.schema, commit.into())
-            .await?;
+            .await
+        {
+            // See `exec_plan`: only a failed standalone COMMIT is rolled
+            // back, not a failed savepoint release.
+            if !self.in_transaction {
+                let _ = self
+                    .connection
+                    .exec(&self.engine.schema, rollback.into())
+                    .await;
+            }
+            return Err(e);
+        }
 
         Ok(ExecResponse::from_rows(rows))
     }

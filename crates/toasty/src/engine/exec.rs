@@ -122,7 +122,17 @@ impl Engine {
 
         if needs_transaction {
             tracing::trace!("committing plan transaction");
-            exec.connection.exec(&self.schema, commit.into()).await?;
+            if let Err(e) = exec.connection.exec(&self.schema, commit.into()).await {
+                // A failed COMMIT can leave the transaction open (SQLite
+                // keeps it after SQLITE_BUSY). Roll back so the connection
+                // returns to the pool in autocommit. Inside an open
+                // transaction `commit` is a savepoint release, whose error
+                // is returned without a rollback.
+                if !in_transaction {
+                    let _ = exec.connection.exec(&self.schema, rollback.into()).await;
+                }
+                return Err(e);
+            }
         }
 
         let response = exec.vars.load(returning).await?;
